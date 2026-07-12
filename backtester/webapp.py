@@ -212,23 +212,41 @@ def sweep_status():
 
 
 # ---------------------------------------------------------------------------
-# fresh data (works where Binance/stooq are reachable, e.g. local / Railway EU)
+# symbol universes + fresh data
+# (needs open network — local machine or Railway; sandboxes may block these)
 # ---------------------------------------------------------------------------
+from mmmagic import universe as U
+
+
+@app.route("/api/symbols")
+def api_symbols():
+    uni = request.args.get("universe", "sp500")
+    try:
+        return jsonify({"universe": uni, "symbols": U.get(uni)})
+    except Exception as e:
+        return jsonify({"error": f"couldn't load {uni} symbols "
+                        f"({e.__class__.__name__}: {e})"}), 502
+
 
 @app.route("/api/fetch", methods=["POST"])
 def api_fetch():
     body = request.get_json(force=True)
-    src = body.get("source", "binance")
+    uni = body.get("universe", "binance")
+    sym = body.get("symbol", "").strip().upper()
+    interval = body.get("interval", "1d")
+    if not sym:
+        return jsonify({"error": "pick a symbol first"}), 400
     try:
-        if src == "binance":
-            sym = body.get("symbol", "BTCUSDT").upper()
-            interval = body.get("interval", "1h")
+        if uni == "binance":
             df = D.fetch_binance(sym, interval, int(body.get("batches", 5)))
-            name = f"{sym}-live_{interval}"
-        else:
-            sym = body.get("symbol", "aapl.us").lower()
-            df = D.fetch_stooq_daily(sym)
-            name = f"{sym.split('.')[0].upper()}-live_1d"
+            name = f"{sym}-bin_{interval}"
+        else:  # sp500 / nasdaq -> Yahoo Finance
+            df = D.fetch_yahoo(sym, interval)
+            name = f"{sym.replace('.', '-')}-us_{interval}"
+        if len(df) < 210:
+            return jsonify({"error": f"{sym}@{interval}: Yahoo/Binance returned only "
+                            f"{len(df)} bars — too few to backtest (need 210+). "
+                            "Try a smaller interval or a longer-listed symbol."}), 400
         D.save(df, name)
         with _cache_lock:
             _sig_cache.clear()
@@ -237,7 +255,7 @@ def api_fetch():
     except Exception as e:
         return jsonify({"error": f"fetch failed ({e.__class__.__name__}: {e}). "
                         "This host may block market-data APIs — run locally or "
-                        "on Railway EU/Singapore."}), 502
+                        "on Railway (EU/Singapore region for Binance)."}), 502
 
 
 if __name__ == "__main__":

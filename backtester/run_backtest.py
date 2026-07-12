@@ -30,7 +30,10 @@ RESULTS = Path(__file__).resolve().parent / "results"
 TF_BY_NATIVE = {
     "1m":  ["5min", "15m", "1h"],
     "5m":  ["15m", "30m", "1h", "2h", "4h"],
+    "15m": ["15m", "30m", "1h", "4h"],
     "30m": ["30m", "1h", "2h"],
+    "1h":  ["1h", "2h", "4h", "1d"],
+    "4h":  ["4h", "1d"],
     "1d":  ["1d", "3d", "1w"],
 }
 MIN_BARS = WARMUP + 60  # need warmup + a meaningful trading window
@@ -43,6 +46,11 @@ def native_tf(name: str) -> str:
 
 
 def asset_class(name: str) -> str:
+    # datasets fetched via the web UI carry an explicit market marker
+    if "-bin_" in name:
+        return "crypto"
+    if "-us_" in name:
+        return "stock"
     return "crypto" if any(k in name.upper() for k in
                            ("BTC", "ETH", "XRP", "LTC", "ADA", "XLM", "XMR",
                             "TRX", "ZEC", "DASH", "ETC", "NXT")) else "stock"

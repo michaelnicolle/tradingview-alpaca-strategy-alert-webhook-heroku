@@ -74,16 +74,22 @@
 </div>
 
 <div class="panel">
-  <details><summary>Fetch fresh data (needs open network — local machine or Railway EU/Singapore)</summary>
-    <div class="row">
-      <div><label>Source</label><select id="fsrc"><option value="binance">Binance (crypto)</option><option value="stooq">Stooq (stocks, daily)</option></select></div>
-      <div><label>Symbol</label><input id="fsym" value="BTCUSDT"></div>
-      <div><label>Interval</label><select id="fint"><option>15m</option><option>30m</option><option selected>1h</option><option>4h</option><option>1d</option></select></div>
-      <div><label>Batches ×1000 bars</label><input type="number" id="fbatch" value="5" min="1" max="20"></div>
-      <button id="fetch" class="alt">Fetch → add dataset</button>
-    </div>
-    <div id="fetchmsg"></div>
-  </details>
+  <h3 style="margin-bottom:8px;font-size:14px">Add market data <span style="color:var(--dim);font-weight:400;font-size:12px">— S&amp;P 500, NASDAQ &amp; Binance (needs open network: your machine or Railway)</span></h3>
+  <div class="row">
+    <div><label>Universe</label>
+      <select id="fsrc">
+        <option value="sp500">S&amp;P 500</option>
+        <option value="nasdaq">NASDAQ listed</option>
+        <option value="binance">Binance crypto (USDT pairs)</option>
+      </select></div>
+    <div style="flex:1;min-width:220px"><label>Symbol <span id="fcount" style="text-transform:none"></span></label>
+      <input id="fsym" list="fsymlist" placeholder="type to search…" style="width:100%">
+      <datalist id="fsymlist"></datalist></div>
+    <div><label>Interval</label><select id="fint"></select></div>
+    <div id="fbatchwrap"><label>Batches ×1000 bars</label><input type="number" id="fbatch" value="5" min="1" max="20"></div>
+    <button id="fetch" class="alt">Fetch → add dataset</button>
+  </div>
+  <div id="fetchmsg"></div>
 </div>
 
 <script>
@@ -191,19 +197,57 @@ async function poll(){
   $('sweeptable').innerHTML = '<tr><th class="l">dataset</th><th class="l">tf</th><th class="l">config</th><th>trades</th><th>win%</th><th>PF</th><th>exp R</th><th>OOS R</th><th>ret%</th><th>DD%</th></tr>' + rows;
 }
 
+// ---- universe symbol picker ----
+const INTERVALS = {
+  binance: [['15m','15m (~10wk max hist)'],['1h','1h'],['4h','4h'],['1d','1d']],
+  stocks:  [['1d','1d (full history)'],['1h','1h (2y max — Yahoo)'],['15m','15m (60d max — Yahoo)']],
+};
+const symCache = {};
+
+async function loadUniverse(){
+  const uni = $('fsrc').value;
+  const isCrypto = uni === 'binance';
+  $('fbatchwrap').style.display = isCrypto ? '' : 'none';
+  $('fint').innerHTML = '';
+  (isCrypto ? INTERVALS.binance : INTERVALS.stocks).forEach(([v,t]) => $('fint').add(new Option(t, v)));
+  if(isCrypto) $('fint').value = '1h';
+  $('fcount').textContent = '(loading…)';
+  try{
+    if(!symCache[uni]){
+      const j = await (await fetch('/api/symbols?universe=' + uni)).json();
+      if(j.error){ $('fcount').textContent = ''; $('fetchmsg').textContent = '⚠ ' + j.error; return; }
+      symCache[uni] = j.symbols;
+    }
+    const list = $('fsymlist'); list.innerHTML = '';
+    // datalist handles a few thousand options fine
+    symCache[uni].forEach(s => {
+      const o = document.createElement('option');
+      o.value = s.symbol; o.label = s.name; list.appendChild(o);
+    });
+    $('fcount').textContent = `(${symCache[uni].length} available)`;
+    $('fsym').value = isCrypto ? 'BTCUSDT' : 'AAPL';
+  } catch(e){ $('fcount').textContent = ''; $('fetchmsg').textContent = '⚠ ' + e; }
+}
+$('fsrc').onchange = loadUniverse;
+
 $('fetch').onclick = async () => {
   $('fetch').disabled = true; $('fetchmsg').textContent = 'fetching…';
   try{
-    const body = {source: $('fsrc').value, symbol: $('fsym').value,
+    const body = {universe: $('fsrc').value, symbol: $('fsym').value,
                   interval: $('fint').value, batches: +$('fbatch').value};
     const r = await fetch('/api/fetch', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const j = await r.json();
     $('fetchmsg').textContent = j.error ? '⚠ ' + j.error : `✓ added ${j.dataset}: ${j.bars} bars (${j.span})`;
-    if(!j.error) await loadMeta();
+    if(!j.error){
+      await loadMeta();
+      $('dataset').value = j.dataset;   // auto-select the new dataset
+      $('dataset').onchange();
+    }
   } finally { $('fetch').disabled = false; }
 };
 
 loadMeta();
+loadUniverse();
 </script>
 </body>
 </html>
