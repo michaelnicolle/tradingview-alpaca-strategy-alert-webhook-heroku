@@ -33,8 +33,46 @@ where the strategy actually has an edge — measured, not eyeballed.
 
 ## Usage
 
+### Web dashboard (recommended)
+
 ```bash
 pip install -r requirements.txt
+python webapp.py            # -> http://localhost:5050
+```
+
+One page, no database, nothing persisted:
+
+- **Run backtest** — pick dataset / timeframe / config, tweak risk %, ATR stop,
+  R:R, fees, OB/OS; get metrics cards, equity-vs-buy-&-hold chart and the
+  trade list in a second or two.
+- **Run full sweep** — one click runs the entire grid (every dataset ×
+  timeframe × config) in the background with a progress bar, then shows the
+  ranked table with out-of-sample expectancy. That's the automation: no
+  manual per-cell testing.
+- **Fetch fresh data** — pulls current Binance/stooq candles into the dataset
+  list (works on your machine or Railway EU/Singapore; most sandboxes block
+  market-data hosts).
+- If `DISCORD_WEBHOOK_URL` is set, completed sweeps post the top-10 table to
+  Discord — pair it with a Railway cron hitting `POST /api/sweep` for fully
+  hands-off re-runs.
+
+### Deploying to Railway
+
+1. New Project → Deploy from GitHub repo → this repo.
+2. Service settings → **Root Directory** = `backtester`.
+3. **Start command**: `gunicorn -w 1 --threads 8 webapp:app`
+   (1 worker so the in-memory sweep state is shared; threads keep polling
+   responsive during a sweep).
+4. Region: **EU/Singapore** if you want the Binance fetcher (US IPs are
+   geo-blocked by Binance).
+5. Optional: set `DISCORD_WEBHOOK_URL` for sweep notifications.
+
+The filesystem is ephemeral there — fetched datasets and results vanish on
+redeploy, which is fine per design (bundled datasets are in the image).
+
+### CLI (headless / cron)
+
+```bash
 python run_backtest.py                    # full grid -> results/
 python run_backtest.py --datasets SPY_1d BTCUSD_1d
 python run_backtest.py --min-trades 20    # stricter ranking threshold

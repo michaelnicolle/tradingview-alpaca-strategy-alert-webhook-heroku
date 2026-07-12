@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMMagic Backtester</title>
+<style>
+  :root{--bg:#0f1419;--panel:#171e26;--edge:#2a3542;--text:#dce3ea;--dim:#8a97a5;
+        --accent:#4da3ff;--green:#3fb68b;--red:#e0645c;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+  *{box-sizing:border-box;margin:0}
+  body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;padding:20px;max-width:1180px;margin:0 auto}
+  h1{font-size:18px;margin-bottom:2px} .sub{color:var(--dim);font-size:12px;margin-bottom:18px}
+  .panel{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:16px;margin-bottom:16px}
+  .row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+  label{display:block;font-size:11px;color:var(--dim);margin-bottom:3px;text-transform:uppercase;letter-spacing:.04em}
+  select,input{background:var(--bg);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:7px 9px;font-size:13px;min-width:90px}
+  input[type=number]{width:90px}
+  button{background:var(--accent);color:#08111c;border:0;border-radius:6px;padding:9px 16px;font-weight:600;font-size:13px;cursor:pointer}
+  button:hover{filter:brightness(1.1)} button:disabled{opacity:.45;cursor:default}
+  button.alt{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:6px 9px;text-align:right;border-bottom:1px solid var(--edge);white-space:nowrap}
+  th{color:var(--dim);font-weight:600;position:sticky;top:0;background:var(--panel)}
+  td:first-child,th:first-child,td.l,th.l{text-align:left}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .cards{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+  .card{background:var(--bg);border:1px solid var(--edge);border-radius:8px;padding:10px 14px;min-width:120px}
+  .card .v{font-size:19px;font-weight:700;font-family:var(--mono)} .card .k{font-size:11px;color:var(--dim)}
+  .scroll{max-height:340px;overflow:auto;border:1px solid var(--edge);border-radius:8px}
+  canvas{width:100%;height:260px;background:var(--bg);border:1px solid var(--edge);border-radius:8px}
+  #status,#fetchmsg{font-size:12.5px;color:var(--dim);margin-top:8px;font-family:var(--mono)}
+  .legend{font-size:12px;color:var(--dim);margin:6px 2px} .legend b{font-weight:600}
+  .lg-strat{color:var(--accent)} .lg-bh{color:var(--dim)}
+  details summary{cursor:pointer;color:var(--dim);font-size:12.5px;margin-bottom:8px}
+  .bar{height:6px;background:var(--edge);border-radius:3px;overflow:hidden;margin-top:8px;display:none}
+  .bar i{display:block;height:100%;background:var(--accent);width:0%;transition:width .4s}
+</style>
+</head>
+<body>
+<h1>MMMagic Backtester</h1>
+<div class="sub">Pine-faithful simulation of <code>mmmagic_strategy.pinescript</code> — nothing is stored; every run is computed fresh.</div>
+
+<div class="panel">
+  <div class="row">
+    <div><label>Dataset</label><select id="dataset"></select></div>
+    <div><label>Timeframe</label><select id="timeframe"></select></div>
+    <div><label>Config</label><select id="config"></select></div>
+    <div><label>Risk %</label><input type="number" id="risk_perc" value="1.0" step="0.25" min="0.1"></div>
+    <div><label>ATR × (stop)</label><input type="number" id="atr_mult" value="2.0" step="0.25" min="0.25"></div>
+    <div><label>R:R (target)</label><input type="number" id="rr_mult" value="2.0" step="0.25" min="0.25"></div>
+    <div><label>Fee %/side</label><input type="number" id="fee_perc" step="0.01" min="0" placeholder="auto"></div>
+    <div><label>OB / OS</label>
+      <input type="number" id="ob" value="80" style="width:62px"><input type="number" id="os" value="20" style="width:62px;margin-left:4px">
+    </div>
+    <button id="run">Run backtest</button>
+    <button id="sweep" class="alt">Run full sweep</button>
+  </div>
+  <div class="bar" id="sweepbar"><i></i></div>
+  <div id="status"></div>
+</div>
+
+<div class="panel" id="result" style="display:none">
+  <div id="runtitle" class="legend"></div>
+  <div class="cards" id="cards"></div>
+  <div class="legend"><b class="lg-strat">— strategy equity</b> &nbsp; <b class="lg-bh">— buy &amp; hold</b></div>
+  <canvas id="chart" width="1100" height="260"></canvas>
+  <h3 style="margin:14px 0 8px;font-size:14px">Trades (latest 200)</h3>
+  <div class="scroll"><table id="trades"></table></div>
+</div>
+
+<div class="panel" id="sweeppanel" style="display:none">
+  <h3 style="margin-bottom:8px;font-size:14px">Sweep ranking <span id="sweepinfo" style="color:var(--dim);font-weight:400"></span></h3>
+  <div class="scroll" style="max-height:460px"><table id="sweeptable"></table></div>
+</div>
+
+<div class="panel">
+  <details><summary>Fetch fresh data (needs open network — local machine or Railway EU/Singapore)</summary>
+    <div class="row">
+      <div><label>Source</label><select id="fsrc"><option value="binance">Binance (crypto)</option><option value="stooq">Stooq (stocks, daily)</option></select></div>
+      <div><label>Symbol</label><input id="fsym" value="BTCUSDT"></div>
+      <div><label>Interval</label><select id="fint"><option>15m</option><option>30m</option><option selected>1h</option><option>4h</option><option>1d</option></select></div>
+      <div><label>Batches ×1000 bars</label><input type="number" id="fbatch" value="5" min="1" max="20"></div>
+      <button id="fetch" class="alt">Fetch → add dataset</button>
+    </div>
+    <div id="fetchmsg"></div>
+  </details>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let META = null;
+
+const fmt = (v, suf='') => v === null || v === undefined ? '–' : v + suf;
+const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+
+async function loadMeta(){
+  META = await (await fetch('/api/meta')).json();
+  const ds = $('dataset'); ds.innerHTML = '';
+  Object.keys(META.datasets).forEach(n => ds.add(new Option(n, n)));
+  $('config').innerHTML = '';
+  META.configs.forEach(c => $('config').add(new Option(c, c)));
+  ds.onchange = () => {
+    const info = META.datasets[ds.value];
+    $('timeframe').innerHTML = '';
+    info.timeframes.forEach(t => $('timeframe').add(new Option(t, t)));
+    $('fee_perc').placeholder = 'auto ' + info.default_fee;
+  };
+  ds.onchange();
+}
+
+function params(){
+  return {risk_perc: +$('risk_perc').value, atr_mult: +$('atr_mult').value,
+          rr_mult: +$('rr_mult').value, ob: +$('ob').value, os: +$('os').value,
+          fee_perc: $('fee_perc').value === '' ? null : +$('fee_perc').value};
+}
+
+$('run').onclick = async () => {
+  $('run').disabled = true; $('status').textContent = 'running…';
+  try{
+    const body = {...params(), dataset: $('dataset').value,
+                  timeframe: $('timeframe').value, config: $('config').value};
+    const r = await fetch('/api/backtest', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if(j.error){ $('status').textContent = '⚠ ' + j.error; return; }
+    $('status').textContent = '';
+    render(body, j);
+  } finally { $('run').disabled = false; }
+};
+
+function render(body, j){
+  $('result').style.display = 'block';
+  $('runtitle').innerHTML = `<b>${body.dataset}</b> @ ${body.timeframe} · ${body.config} · ${j.bars} bars (${j.span}) · fee ${j.fee_used}%/side`;
+  const m = j.metrics;
+  $('cards').innerHTML = [
+    ['Trades', fmt(m.n_trades)], ['Win rate', fmt(m.win_rate,'%')],
+    ['Profit factor', fmt(m.profit_factor)], ['Expectancy', fmt(m.expectancy_r,' R')],
+    ['OOS expectancy', fmt(m.oos_expectancy_r,' R') + ` <span style="font-size:11px;color:var(--dim)">(${m.oos_n})</span>`],
+    ['Net return', fmt(m.net_return_pct,'%')], ['Max DD', fmt(m.max_dd_pct,'%')],
+    ['Buy & hold', fmt(m.buyhold_pct,'%')],
+  ].map(([k,v]) => `<div class="card"><div class="v ${cls(parseFloat(v))}">${v}</div><div class="k">${k}</div></div>`).join('');
+  drawChart(j.equity);
+  const rows = j.trades.map(t =>
+    `<tr><td class="l">${t.entry_time.slice(0,16)}</td><td class="l ${t.side==='long'?'pos':'neg'}">${t.side}</td>`+
+    `<td>${t.entry}</td><td>${t.exit}</td><td class="l">${t.reason}</td>`+
+    `<td class="${cls(t.r)}">${t.r}</td><td class="${cls(t.pnl)}">${t.pnl}</td><td>${t.bars}</td></tr>`).join('');
+  $('trades').innerHTML = '<tr><th class="l">entry time</th><th class="l">side</th><th>entry</th><th>exit</th><th class="l">exit reason</th><th>R</th><th>pnl $</th><th>bars</th></tr>' + rows;
+}
+
+function drawChart(eq){
+  const c = $('chart'), ctx = c.getContext('2d');
+  const W = c.width = c.clientWidth * devicePixelRatio, H = c.height = 260 * devicePixelRatio;
+  ctx.clearRect(0,0,W,H);
+  const all = eq.strategy.concat(eq.buyhold);
+  const min = Math.min(...all), max = Math.max(...all), pad = (max-min)*0.06 || 1;
+  const y = v => H - ((v - min + pad) / (max - min + 2*pad)) * H;
+  const x = i => (i / (eq.strategy.length - 1)) * (W - 8) + 4;
+  // start-capital reference line
+  ctx.strokeStyle = '#2a3542'; ctx.setLineDash([4,4]); ctx.beginPath();
+  ctx.moveTo(0, y(eq.strategy[0])); ctx.lineTo(W, y(eq.strategy[0])); ctx.stroke(); ctx.setLineDash([]);
+  const line = (data, color, w) => { ctx.strokeStyle = color; ctx.lineWidth = w*devicePixelRatio;
+    ctx.beginPath(); data.forEach((v,i)=> i ? ctx.lineTo(x(i),y(v)) : ctx.moveTo(x(i),y(v))); ctx.stroke(); };
+  line(eq.buyhold, '#8a97a5', 1);
+  line(eq.strategy, '#4da3ff', 1.6);
+}
+
+$('sweep').onclick = async () => {
+  const r = await fetch('/api/sweep', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(params())});
+  if(r.status === 409){ $('status').textContent = 'sweep already running'; return; }
+  $('sweep').disabled = true; $('sweepbar').style.display = 'block';
+  poll();
+};
+
+async function poll(){
+  const s = await (await fetch('/api/sweep/status')).json();
+  if(s.status === 'running'){
+    $('status').textContent = `sweep ${s.done}/${s.total}…`;
+    $('sweepbar').querySelector('i').style.width = (100*s.done/Math.max(1,s.total)) + '%';
+    setTimeout(poll, 800); return;
+  }
+  $('sweep').disabled = false; $('sweepbar').style.display = 'none';
+  if(s.status === 'error'){ $('status').textContent = '⚠ sweep failed: ' + s.error; return; }
+  $('status').textContent = `sweep complete — ${s.rows.length} cells with enough trades`;
+  $('sweeppanel').style.display = 'block';
+  $('sweepinfo').textContent = `(ranked by expectancy R, ≥15 trades)`;
+  const rows = s.rows.map(r =>
+    `<tr><td class="l">${r.dataset}</td><td class="l">${r.timeframe}</td><td class="l">${r.config}</td>`+
+    `<td>${fmt(r.n_trades)}</td><td>${fmt(r.win_rate)}</td><td>${fmt(r.profit_factor)}</td>`+
+    `<td class="${cls(r.expectancy_r)}">${fmt(r.expectancy_r)}</td>`+
+    `<td class="${cls(r.oos_expectancy_r)}">${fmt(r.oos_expectancy_r)} <span style="color:var(--dim)">(${r.oos_n})</span></td>`+
+    `<td class="${cls(r.net_return_pct)}">${fmt(r.net_return_pct)}</td><td class="${cls(r.max_dd_pct)}">${fmt(r.max_dd_pct)}</td></tr>`).join('');
+  $('sweeptable').innerHTML = '<tr><th class="l">dataset</th><th class="l">tf</th><th class="l">config</th><th>trades</th><th>win%</th><th>PF</th><th>exp R</th><th>OOS R</th><th>ret%</th><th>DD%</th></tr>' + rows;
+}
+
+$('fetch').onclick = async () => {
+  $('fetch').disabled = true; $('fetchmsg').textContent = 'fetching…';
+  try{
+    const body = {source: $('fsrc').value, symbol: $('fsym').value,
+                  interval: $('fint').value, batches: +$('fbatch').value};
+    const r = await fetch('/api/fetch', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json();
+    $('fetchmsg').textContent = j.error ? '⚠ ' + j.error : `✓ added ${j.dataset}: ${j.bars} bars (${j.span})`;
+    if(!j.error) await loadMeta();
+  } finally { $('fetch').disabled = false; }
+};
+
+loadMeta();
+</script>
+</body>
+</html>
